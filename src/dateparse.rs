@@ -30,36 +30,16 @@ fn days_in_month(month: i64, year: i64) -> i64 {
 }
 
 fn seconds_to_date(year: i64, month: i64, day: i64) -> i64 {
-    let mut result: i64 = 0;
-    for y in 1970..2001 {
-        if y == year {
-            break;
-        }
-        result += 86400 * 365;
-        if (y % 4) == 0 {
-            result += 86400;
-        }
-    }
-    let mut y = 2001;
-    while y < year {
-        if year - y >= 400 {
-            result += (86400 * 365 * 400) + (86400 * 97);
-            y += 400;
-            continue;
-        }
-        if year - y >= 100 {
-            result += (86400 * 365 * 100) + (86400 * 24);
-            y += 100;
-            continue;
-        }
-        if year - y >= 4 {
-            result += (86400 * 365 * 4) + (86400);
-            y += 4;
-            continue;
-        }
-        result += 86400 * 365;
-        y += 1;
-    }
+    // Days from 1970-01-01 to the first of January of `year`, counted in 400
+    // year eras so that any year is exact and the result comes out negative
+    // before 1970. RFC 5322 section 3.3 allows any year from 1900 onwards, so
+    // dates before the UNIX epoch are valid.
+    let previous_year = year - 1;
+    let era = previous_year.div_euclid(400);
+    let year_of_era = previous_year - era * 400;
+    // The first of January is day 306 of the year that starts in March.
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + 306;
+    let mut result = 86400 * (era * 146097 + day_of_era - 719468);
     for m in 0..month {
         result += 86400 * days_in_month(m, year)
     }
@@ -174,7 +154,7 @@ pub fn dateparse(date: &str) -> Result<i64, MailParseError> {
                 let year = match tok.parse::<u32>() {
                     Ok(v) if v < 70 => 2000 + v,
                     Ok(v) if v < 100 => 1900 + v,
-                    Ok(v) if v < 1970 => return Err(MailParseError::Generic("Disallowed year")),
+                    Ok(v) if v < 1900 => return Err(MailParseError::Generic("Disallowed year")),
                     Ok(v) => v,
                     Err(_) => return Err(MailParseError::Generic("Invalid year")),
                 };
@@ -296,5 +276,15 @@ mod tests {
 
         // Regression test for integer overflow on invalid timezone.
         assert!(dateparse("Thu, 1 Jan 1970 00:00:00 +2147483647").is_err());
+    }
+
+    #[test]
+    fn parse_dates_before_epoch() {
+        // RFC 5322 section 3.3: the year is any numeric year 1900 or later,
+        // so dates before the UNIX epoch are valid.
+        assert_eq!(dateparse("1 Jan 1900 00:00:00 +0000").unwrap(), -2208988800);
+        assert_eq!(dateparse("1 Jan 1950 00:00:00 +0000").unwrap(), -631152000);
+        assert_eq!(dateparse("31 Dec 1969 23:59:59 +0000").unwrap(), -1);
+        assert!(dateparse("1 Jan 1899 00:00:00 +0000").is_err());
     }
 }
